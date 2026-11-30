@@ -1,0 +1,57 @@
+name: Deploy UI
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  id-token: write   # required for OIDC
+  contents: read
+
+concurrency:
+  group: deploy-ui
+  cancel-in-progress: true
+
+env:
+  AWS_REGION: ap-south-1
+  S3_BUCKET: thefulllife-deployment-964992271088-ap-southeast-2-an
+  CLOUDFRONT_DISTRIBUTION_ID: E1DWPLZG1IHPNF
+  BUILD_DIR: dist        # Vite → dist, Create React App → build
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::964992271088:role/GithubDeploymentAccess
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Upload hashed assets (long cache)
+        run: |
+          aws s3 sync "$BUILD_DIR" "s3://$S3_BUCKET" --delete \
+            --exclude index.html \
+            --cache-control "public,max-age=31536000,immutable"
+
+      - name: Upload index.html (no cache)
+        run: |
+          aws s3 cp "$BUILD_DIR/index.html" "s3://$S3_BUCKET/index.html" \
+            --cache-control "no-cache"
+
+      - name: Invalidate CloudFront
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID" \
+            --paths "/index.html"
