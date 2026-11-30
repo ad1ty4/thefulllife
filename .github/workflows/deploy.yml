@@ -14,24 +14,34 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  AWS_REGION: ap-south-1
+  AWS_REGION: ap-southeast-2   # region of the S3 bucket
   S3_BUCKET: thefulllife-deployment-964992271088-ap-southeast-2-an
   CLOUDFRONT_DISTRIBUTION_ID: E1DWPLZG1IHPNF
-  BUILD_DIR: dist        # Vite → dist, Create React App → build
+  BUILD_DIR: frontend/dist
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
+          cache-dependency-path: frontend/package-lock.json
 
       - run: npm ci
+        working-directory: frontend
+
       - run: npm run build
+        working-directory: frontend
+        env:
+          VITE_COGNITO_USER_POOL_ID: ${{ vars.COGNITO_USER_POOL_ID }}
+          VITE_COGNITO_CLIENT_ID: ${{ vars.COGNITO_CLIENT_ID }}
+          VITE_COGNITO_DOMAIN: ${{ vars.COGNITO_DOMAIN }}
+          VITE_REDIRECT_URL: ${{ vars.APP_URL }}
+          VITE_ENABLE_FACEBOOK: ${{ vars.ENABLE_FACEBOOK }}
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
