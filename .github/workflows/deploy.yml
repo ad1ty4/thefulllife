@@ -43,14 +43,6 @@ jobs:
           VITE_REDIRECT_URL: ${{ vars.APP_URL }}
           VITE_ENABLE_FACEBOOK: ${{ vars.ENABLE_FACEBOOK }}
 
-      # TEMP: print the OIDC token's claims (not the token) to debug the trust policy
-      - name: Debug OIDC claims
-        run: |
-          TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
-          echo "$TOKEN" | cut -d. -f2 | tr '_-' '/+' | base64 -d 2>/dev/null \
-            | jq '{sub, aud, iss, repository, ref, environment}'
-
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
