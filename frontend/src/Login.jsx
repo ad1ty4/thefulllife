@@ -2,42 +2,51 @@ import { useState } from 'react';
 import { signInWithRedirect } from 'aws-amplify/auth';
 import { facebookEnabled } from './auth';
 
-export default function Login({ error }) {
-  const [busy, setBusy] = useState(false);
+export default function Login({ error, notice }) {
+  const [busy, setBusy] = useState(null);
+  const [failed, setFailed] = useState('');
 
   async function login(provider) {
-    setBusy(true);
+    setBusy(provider);
+    setFailed('');
     try {
       await signInWithRedirect({ provider });
     } catch (e) {
       console.error(e);
-      setBusy(false);
+      setFailed('Couldn’t start sign-in. Please try again.');
+      setBusy(null);
     }
   }
 
+  const message = failed || error;
+
   return (
-    <div className="page">
-      <div className="card">
-        <h1>The Full Life</h1>
-        <p className="muted">Sign in to start building your life profile.</p>
+    <main className="login">
+      <section className="login-panel">
+        <p className="eyebrow">The Full Life</p>
+        <h1 className="display">Meet Humsafar.</h1>
+        <p className="lede">A companion for the journey — here to listen, think things through, and help.</p>
 
-        <button className="btn google" disabled={busy} onClick={() => login('Google')}>
-          <GoogleIcon /> Continue with Google
-        </button>
-
-        {facebookEnabled && (
-          <button className="btn facebook" disabled={busy} onClick={() => login('Facebook')}>
-            <FacebookIcon /> Continue with Facebook
+        <div className="providers">
+          <button className="provider" disabled={!!busy} onClick={() => login('Google')}>
+            <GoogleIcon />
+            <span>{busy === 'Google' ? 'Redirecting…' : 'Continue with Google'}</span>
           </button>
-        )}
 
-        {error && <p className="error">{error}</p>}
+          {facebookEnabled && (
+            <button className="provider" disabled={!!busy} onClick={() => login('Facebook')}>
+              <FacebookIcon />
+              <span>{busy === 'Facebook' ? 'Redirecting…' : 'Continue with Facebook'}</span>
+            </button>
+          )}
+        </div>
 
-        <p className="fine">
-          By continuing you agree to our Terms and Privacy Policy.
-        </p>
-      </div>
-    </div>
+        {message && <p className="error" role="alert">{message}</p>}
+        {!message && notice && <p className="notice-line" role="status">{notice}</p>}
+
+        <p className="fine">By continuing you agree to our Terms and Privacy Policy.</p>
+      </section>
+    </main>
   );
 }
 
@@ -55,7 +64,7 @@ function GoogleIcon() {
 function FacebookIcon() {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-      <path fill="#fff" d="M24 12.07C24 5.4 18.63 0 12 0S0 5.4 0 12.07C0 18.1 4.39 23.1 10.13 24v-8.44H7.08v-3.49h3.05V9.41c0-3.02 1.79-4.69 4.53-4.69 1.31 0 2.68.24 2.68.24v2.97h-1.51c-1.49 0-1.96.93-1.96 1.89v2.25h3.33l-.53 3.49h-2.8V24C19.61 23.1 24 18.1 24 12.07z"/>
+      <path fill="#1877F2" d="M24 12.07C24 5.4 18.63 0 12 0S0 5.4 0 12.07C0 18.1 4.39 23.1 10.13 24v-8.44H7.08v-3.49h3.05V9.41c0-3.02 1.79-4.69 4.53-4.69 1.31 0 2.68.24 2.68.24v2.97h-1.51c-1.49 0-1.96.93-1.96 1.89v2.25h3.33l-.53 3.49h-2.8V24C19.61 23.1 24 18.1 24 12.07z"/>
     </svg>
   );
 }

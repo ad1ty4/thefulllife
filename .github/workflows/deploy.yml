@@ -42,6 +42,7 @@ jobs:
           VITE_COGNITO_DOMAIN: ${{ vars.COGNITO_DOMAIN }}
           VITE_REDIRECT_URL: ${{ vars.APP_URL }}
           VITE_ENABLE_FACEBOOK: ${{ vars.ENABLE_FACEBOOK }}
+          VITE_HUMSAFAR_API_URL: ${{ vars.HUMSAFAR_API_URL }}
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
