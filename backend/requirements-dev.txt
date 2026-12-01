@@ -1,0 +1,5 @@
+-r requirements.txt
+boto3[crt]   # crt: needed for `aws login` credentials locally
+httpx
+moto[dynamodb]
+pytest
