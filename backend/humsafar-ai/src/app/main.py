@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -14,3 +16,5 @@ app.add_middleware(
 
 app.include_router(chat.router)
 app.include_router(system.router)
+
+logging.basicConfig(level=logging.INFO)
