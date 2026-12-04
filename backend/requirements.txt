@@ -1,6 +1,0 @@
-# Runtime dependencies packaged into the Lambda
-fastapi==0.123.*
-uvicorn==0.38.*
-anthropic==2.15.*
-# Bundled (not the runtime's copy) so STS GetWebIdentityToken is available for Workload Identity Federation
-boto3>=1.44
