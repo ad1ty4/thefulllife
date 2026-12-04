@@ -10,7 +10,7 @@ ENV PORT=8080 \
 WORKDIR /var/task
 
 # Install locked dependencies (no dev deps)
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.10.9 /uv /bin/uv
 COPY pyproject.toml uv.lock ./
 RUN uv export --frozen --no-dev --no-emit-project -o requirements.txt \
  && pip install --no-cache-dir -r requirements.txt

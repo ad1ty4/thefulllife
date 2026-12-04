@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from ..core.auth import User, current_user
 from ..modules.conversations.store import Store
 
-router = APIRouter()
+router = APIRouter(prefix="/api")
 
 
 @router.get("/conversations/{conversation_id}")
