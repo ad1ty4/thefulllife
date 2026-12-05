@@ -1,8 +1,13 @@
+import logging
 from dataclasses import dataclass
 
+from fastapi import Request
 
-def current_user():
-    pass
+log = logging.getLogger(__name__)
+
+
+def current_user(request: Request):
+    log.info("Headers %s", request.headers)
 
 
 @dataclass(frozen=True)
