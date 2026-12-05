@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { askHumsafar, humsafarConnected } from './humsafar';
+import { streamHumsafar, humsafarConnected } from './humsafar';
 import { useIdleTimeout, IDLE_TIMEOUT_MINUTES } from './useIdleTimeout';
 
 export const SIGNOUT_REASON_KEY = 'tfl:signOutReason';
@@ -10,7 +10,8 @@ const msg = (role, content) => ({ id: nextId++, role, content });
 export default function Home({ user, onSignOut }) {
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState('');
-  const [thinking, setThinking] = useState(false);
+  const [thinking, setThinking] = useState(false); // waiting for the first word
+  const [busy, setBusy] = useState(false); // a reply is streaming
   const [error, setError] = useState('');
   const endRef = useRef(null);
   const inputRef = useRef(null);
@@ -40,17 +41,36 @@ export default function Home({ user, onSignOut }) {
   }, [draft]);
 
   async function respond(history) {
+    const lastUser = [...history].reverse().find((m) => m.role === 'user');
+    if (!lastUser) return;
+    setBusy(true);
     setThinking(true);
     setError('');
     const controller = new AbortController();
     abortRef.current = controller;
+    const reply = msg('assistant', '');
+    let started = false;
     try {
-      const reply = await askHumsafar(history, controller.signal);
-      setMessages((m) => [...m, msg('assistant', reply)]);
+      await streamHumsafar({
+        message: lastUser.content,
+        signal: controller.signal,
+        onText: (chunk) => {
+          if (!started) {
+            started = true;
+            setThinking(false); // swap the typing dots for the growing reply
+            setMessages((m) => [...m, { ...reply, content: chunk }]);
+          } else {
+            setMessages((m) => m.map((x) => (x.id === reply.id ? { ...x, content: x.content + chunk } : x)));
+          }
+        },
+      });
     } catch (e) {
+      // Drop a half-finished reply so "Try again" starts clean.
+      setMessages((m) => m.filter((x) => x.id !== reply.id));
       if (e.name !== 'AbortError') setError(e.message || 'Something went wrong.');
     } finally {
       setThinking(false);
+      setBusy(false);
       inputRef.current?.focus();
     }
   }
@@ -58,7 +78,7 @@ export default function Home({ user, onSignOut }) {
   function send(e) {
     e?.preventDefault();
     const text = draft.trim();
-    if (!text || thinking) return;
+    if (!text || busy) return;
     const history = [...messages, msg('user', text)];
     setMessages(history);
     setDraft('');
@@ -130,7 +150,7 @@ export default function Home({ user, onSignOut }) {
             aria-label="Message Humsafar"
             maxLength={4000}
           />
-          <button className="send" type="submit" disabled={!draft.trim() || thinking} aria-label="Send">
+          <button className="send" type="submit" disabled={!draft.trim() || busy} aria-label="Send">
             <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
