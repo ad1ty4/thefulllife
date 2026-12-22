@@ -11,7 +11,7 @@ import json
 import logging
 import secrets
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any, Literal
 
 CONTRACT_VERSION = "1"
@@ -174,7 +174,7 @@ _END = object()
 
 async def _with_pings(
     events: AsyncIterator[dict], every: float
-) -> AsyncIterator[dict | None]:
+) -> AsyncGenerator[dict | None]:
     """The events, with None after every `every` seconds without one (while the agent waits on
     a model or a tool).
 
@@ -219,7 +219,8 @@ async def to_sse(
     """Frame events as SSE and keep the contract's guarantees: exactly one RUN_FINISHED or
     RUN_ERROR, and nothing after it. A failure mid-stream becomes RUN_ERROR instead of a
     cut-off stream (the 200 status can no longer change). During silences it sends `: ping`."""
-    thread_id = run_id = None
+    thread_id: str | None = None
+    run_id: str | None = None
     try:
         # aclosing: leaving early (terminal event, client gone) stops the run's task right away.
         async with contextlib.aclosing(_with_pings(events, ping_every)) as stream:
@@ -237,7 +238,7 @@ async def to_sse(
         yield _frame(run_error("internal"))
         return
     # The producer stopped without a terminal event: close the run properly anyway.
-    if thread_id is None:
+    if thread_id is None or run_id is None:
         yield _frame(run_error("internal"))
     else:
         yield _frame(run_finished(thread_id, run_id, "complete"))
