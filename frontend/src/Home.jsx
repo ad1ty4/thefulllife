@@ -12,7 +12,9 @@ export default function Home({ user, onSignOut }) {
   const [draft, setDraft] = useState('');
   const [thinking, setThinking] = useState(false); // waiting for the first word
   const [busy, setBusy] = useState(false); // a reply is streaming
-  const [error, setError] = useState('');
+  const [error, setError] = useState(null); // { message, retryable }
+  const [status, setStatus] = useState(null); // "Searching your past conversations…" etc.
+  const conversationRef = useRef(null); // id of the conversation this chat is adding to
   const endRef = useRef(null);
   const inputRef = useRef(null);
   const abortRef = useRef(null);
@@ -45,7 +47,7 @@ export default function Home({ user, onSignOut }) {
     if (!lastUser) return;
     setBusy(true);
     setThinking(true);
-    setError('');
+    setError(null);
     const controller = new AbortController();
     abortRef.current = controller;
     const reply = msg('assistant', '');
@@ -53,23 +55,42 @@ export default function Home({ user, onSignOut }) {
     try {
       await streamHumsafar({
         message: lastUser.content,
+        conversationId: conversationRef.current,
+        name: user.name,
         signal: controller.signal,
-        onText: (chunk) => {
+        onConversation: (id) => { conversationRef.current = id; },
+        onStatus: setStatus,
+        onText: (text) => {
+          if (!text) {
+            // Everything shown so far was retracted (model switch, decline): back to the typing
+            // dots until the replacement text arrives, instead of an empty bubble.
+            if (started) {
+              started = false;
+              setMessages((m) => m.filter((x) => x.id !== reply.id));
+              setThinking(true);
+            }
+            return;
+          }
           if (!started) {
             started = true;
             setThinking(false); // swap the typing dots for the growing reply
-            setMessages((m) => [...m, { ...reply, content: chunk }]);
+            setMessages((m) => [...m, { ...reply, content: text }]);
           } else {
-            setMessages((m) => m.map((x) => (x.id === reply.id ? { ...x, content: x.content + chunk } : x)));
+            setMessages((m) => m.map((x) => (x.id === reply.id ? { ...x, content: text } : x)));
           }
         },
       });
     } catch (e) {
       // Drop a half-finished reply so "Try again" starts clean.
       setMessages((m) => m.filter((x) => x.id !== reply.id));
-      if (e.name !== 'AbortError') setError(e.message || 'Something went wrong.');
+      if (e.name !== 'AbortError') {
+        // The conversation is gone: the next message starts a new one (the message says so).
+        if (e.code === 'not_found') conversationRef.current = null;
+        setError({ message: e.message || 'Something went wrong.', retryable: e.retryable !== false });
+      }
     } finally {
       setThinking(false);
+      setStatus(null);
       setBusy(false);
       inputRef.current?.focus();
     }
@@ -123,16 +144,21 @@ export default function Home({ user, onSignOut }) {
                 <div className="bubble">{m.content}</div>
               </li>
             ))}
-            {thinking && (
+            {(thinking || status) && (
               <li className="turn assistant">
-                <span className="speaker">Humsafar</span>
-                <div className="typing" aria-label="Humsafar is typing"><i /><i /><i /></div>
+                {thinking && <span className="speaker">Humsafar</span>}
+                <div className="typing" aria-label={status || 'Humsafar is typing'}>
+                  <i /><i /><i />
+                  {status && <span className="typing-label">{status}</span>}
+                </div>
               </li>
             )}
             {error && (
               <li className="turn-error" role="alert">
-                {error}{' '}
-                <button className="link" onClick={() => respond(messages)}>Try again</button>
+                {error.message}
+                {error.retryable && (
+                  <>{' '}<button className="link" onClick={() => respond(messages)}>Try again</button></>
+                )}
               </li>
             )}
             <li ref={endRef} aria-hidden="true" />

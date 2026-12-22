@@ -6,5 +6,9 @@
             "packageManager": "ms-python.python:pip"
         }
     ],
-    "python.analysis.extraPaths": ["backend/humsafar-ai/src"]
+    "python.analysis.extraPaths": ["backend/humsafar-ai/src"],
+    "python.testing.pytestEnabled": true,
+    "python.testing.unittestEnabled": false,
+    "python.testing.cwd": "${workspaceFolder}/backend",
+    "python.testing.pytestArgs": ["tests"]
 }
