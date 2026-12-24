@@ -12,6 +12,7 @@ from anthropic.lib.bedrock import AsyncAnthropicBedrockMantle
 from anthropic.lib.middleware import BetaRefusalFallbackMiddleware
 
 from app import config
+from app.core.tracing import ANTHROPIC_SDK_TELEMETRY
 
 from .anthropic_messages import AnthropicMessagesAdapter, ClientFactory
 
@@ -30,6 +31,7 @@ def default_client() -> AsyncAnthropicBedrockMantle:
         timeout=300.0,
         max_retries=config.MODEL_MAX_RETRIES,
         middleware=middleware or None,
+        open_telemetry=ANTHROPIC_SDK_TELEMETRY,
     )
 
 

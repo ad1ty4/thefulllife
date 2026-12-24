@@ -3,11 +3,16 @@ Claude on Amazon Bedrock (the Bedrock "Mantle" endpoint). Subclasses only supply
 the provider-specific request options."""
 
 import logging
+import time
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import anthropic
 import httpx2
+from opentelemetry import trace
+from opentelemetry.trace import Span, SpanKind
+
+from app.core.tracing import traced
 
 from ..types import (
     DataClass,
@@ -90,6 +95,27 @@ def _block(b: dict) -> dict:
     return {"type": "text", "text": b["text"]}
 
 
+def _record_response(span: Span, final) -> None:
+    """Model, tokens and stop reason on the call's span (never the content)."""
+    usage = getattr(final, "usage", None)
+    span.set_attributes(
+        {
+            "gen_ai.response.model": getattr(final, "model", "") or "",
+            "gen_ai.response.finish_reasons": [final.stop_reason or ""],
+            "gen_ai.usage.input_tokens": getattr(usage, "input_tokens", 0) or 0,
+            "gen_ai.usage.output_tokens": getattr(usage, "output_tokens", 0) or 0,
+            "anthropic.usage.cache_read_input_tokens": getattr(
+                usage, "cache_read_input_tokens", 0
+            )
+            or 0,
+            "anthropic.usage.cache_creation_input_tokens": getattr(
+                usage, "cache_creation_input_tokens", 0
+            )
+            or 0,
+        }
+    )
+
+
 def _turn(final) -> ModelTurn:
     content = list(final.content)
     last_fallback = max(
@@ -107,6 +133,26 @@ def _turn(final) -> ModelTurn:
         family=FAMILY,
         native=echo_content(content),
     )
+
+
+def _chat_span_name(adapter: "AnthropicMessagesAdapter", request: ModelRequest) -> str:
+    return f"chat {adapter.model_id}"
+
+
+def _chat_span_attributes(streaming: bool):
+    def attributes(adapter: "AnthropicMessagesAdapter", request: ModelRequest) -> dict:
+        return {
+            "gen_ai.operation.name": "chat",
+            "gen_ai.provider.name": adapter.provider,
+            "gen_ai.request.model": adapter.model_id,
+            "gen_ai.request.max_tokens": request.max_tokens,
+            "humsafar.effort": request.effort or "",
+            "humsafar.thinking": request.thinking,
+            "humsafar.tools": len(request.tools),
+            "humsafar.streaming": streaming,
+        }
+
+    return attributes
 
 
 class AnthropicMessagesAdapter(ModelAdapter):
@@ -184,17 +230,29 @@ class AnthropicMessagesAdapter(ModelAdapter):
 
     # ---- calls ----
 
+    @traced(
+        _chat_span_name, kind=SpanKind.CLIENT, attributes=_chat_span_attributes(True)
+    )
     async def stream(
         self, request: ModelRequest
     ) -> AsyncIterator[ModelDelta | ModelTurn]:
+        span = trace.get_current_span()
         kwargs = {
             **self._kwargs(request),
             "cache_control": {"type": "ephemeral"},
             **self._stream_options(),
         }
+        started = time.monotonic()
+        first = True
         try:
             async with self._client().beta.messages.stream(**kwargs) as stream:
                 async for event in stream:
+                    if first and event.type in ("text", "content_block_start"):
+                        first = False
+                        span.set_attribute(
+                            "humsafar.time_to_first_output_ms",
+                            round((time.monotonic() - started) * 1000),
+                        )
                     if event.type == "text":
                         yield TextDelta(event.text)
                     elif event.type == "content_block_start":
@@ -202,6 +260,7 @@ class AnthropicMessagesAdapter(ModelAdapter):
                         if kind == "thinking":
                             yield ReasoningStarted()
                         elif kind == "fallback":
+                            span.add_event("refusal_fallback")
                             yield Restarted(
                                 "declined"
                             )  # a fallback model takes over from a declining one
@@ -212,11 +271,16 @@ class AnthropicMessagesAdapter(ModelAdapter):
             # (dropped, reset, read timeout); the SDK wraps transport errors only up to the response
             # headers, so these arrive unwrapped. ValueError: tool input the SDK couldn't parse.
             raise self._error(e) from e
+        _record_response(span, final)
         yield _turn(final)
 
+    @traced(
+        _chat_span_name, kind=SpanKind.CLIENT, attributes=_chat_span_attributes(False)
+    )
     async def complete(self, request: ModelRequest) -> ModelTurn:
         try:
             final = await self._client().messages.create(**self._kwargs(request))
         except (anthropic.APIError, ValueError) as e:
             raise self._error(e) from e
+        _record_response(trace.get_current_span(), final)
         return _turn(final)

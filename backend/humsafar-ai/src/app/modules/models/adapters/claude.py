@@ -8,6 +8,7 @@ import boto3
 from anthropic.lib.credentials import WorkloadIdentityCredentials
 
 from app import config
+from app.core.tracing import ANTHROPIC_SDK_TELEMETRY
 
 from .anthropic_messages import AnthropicMessagesAdapter, ClientFactory
 
@@ -56,7 +57,11 @@ def default_client() -> anthropic.AsyncAnthropic:
       short-lived Anthropic tokens, so there is no API key anywhere.
     - Local dev: ANTHROPIC_API_KEY, or an `ant auth login` profile, via the SDK's defaults.
     """
-    kwargs = {"timeout": 300.0, "max_retries": config.MODEL_MAX_RETRIES}
+    kwargs = {
+        "timeout": 300.0,
+        "max_retries": config.MODEL_MAX_RETRIES,
+        "open_telemetry": ANTHROPIC_SDK_TELEMETRY,
+    }
     if config.ANTHROPIC_FEDERATION_RULE_ID and not os.environ.get("ANTHROPIC_API_KEY"):
         credentials = WorkloadIdentityCredentials(
             identity_token_provider=_aws_identity_token,

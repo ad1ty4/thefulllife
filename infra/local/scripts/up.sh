@@ -5,12 +5,14 @@
 #                                         └─ /*     → CloudFront (emulator) → S3 bucket (OAC)
 #   https://localhost:$COGNITO_PORT → edge → Cognito (emulator): sign-in page, tokens, API
 #   humsafar-api → DynamoDB table `conversations` (emulator)
+#   humsafar-api → Jaeger (traces): http://localhost:$JAEGER_PORT
 #
 # Usage: scripts/up.sh [--rebuild]   (--rebuild: fetch the latest emulator; its state is lost)
 #
 # Environment:
 #   LOCAL_PORT             port the app is served on (default 8088)
 #   COGNITO_PORT           port Cognito is served on, over HTTPS (default 8443)
+#   JAEGER_PORT            port of the Jaeger UI, where the backend's traces show (default 16686)
 #   ANTHROPIC_API_KEY      optional: model calls with this key. Without it, the backend uses your
 #                          `ant auth login` profile (ANTHROPIC_CONFIG_DIR, ANTHROPIC_PROFILE)
 #   ANTHROPIC_PROFILE      optional: which `ant` profile (default: the active one)
@@ -23,6 +25,8 @@ ROOT=$(cd "$HERE/../.." && pwd)
 BUILD=$HERE/.build
 LOCAL_PORT=${LOCAL_PORT:-8088}
 COGNITO_PORT=${COGNITO_PORT:-8443}
+JAEGER_PORT=${JAEGER_PORT:-16686}
+JAEGER_IMAGE=jaegertracing/jaeger:2.23.0
 APP_URL=http://localhost:$LOCAL_PORT/
 EMULATOR_PORT=${EMULATOR_PORT:-9297}
 NETWORK=aws-emulator
@@ -134,6 +138,18 @@ aws s3 cp "$BUILD/site/index.html" "s3://$(out BucketName)/index.html" --only-sh
 aws cloudfront create-invalidation --distribution-id "$(out DistributionId)" \
   --paths /index.html >/dev/null
 
+# ---- Jaeger (traces) -----------------------------------------------------------------------
+# Kept running across runs, so earlier traces stay; traces are in memory only. The UI is
+# published on loopback only; the backend sends spans to it over the emulator network (OTLP).
+if [[ $(docker inspect -f '{{.State.Running}}' humsafar-jaeger 2>/dev/null) != true ]]; then
+  say "Starting Jaeger on http://localhost:$JAEGER_PORT"
+  docker rm -f humsafar-jaeger >/dev/null 2>&1 || true
+  docker run -d --rm --name humsafar-jaeger --network "$NETWORK" \
+    --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp \
+    -p "127.0.0.1:$JAEGER_PORT:16686" \
+    "$JAEGER_IMAGE" >/dev/null
+fi
+
 # ---- Backend container ---------------------------------------------------------------------
 say "Building and starting the backend (the prod Lambda image, run as a container)"
 docker build -q -t humsafar-api "$ROOT/backend/humsafar-ai" >/dev/null
@@ -170,6 +186,7 @@ docker run -d --name humsafar-api --network container:aws-emulator \
   -e COGNITO_JWKS_CA_FILE=/emulator/ca.pem \
   -e HUMSAFAR_DEV_USER_SUB \
   -e ANTHROPIC_FEDERATION_RULE_ID= \
+  -e OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://humsafar-jaeger:4318/v1/traces \
   ${anthropic_auth[@]+"${anthropic_auth[@]}"} \
   humsafar-api >/dev/null
 
@@ -279,4 +296,5 @@ curl -sf "http://localhost:$LOCAL_PORT/api/health" >/dev/null ||
   { echo "The API did not answer on localhost:$LOCAL_PORT; see: docker logs humsafar-api" >&2; exit 1; }
 
 say "Ready: http://localhost:$LOCAL_PORT"
+echo "Traces: http://localhost:$JAEGER_PORT (service humsafar-ai)"
 echo "Sign in with the test account in $BUILD/test-user.txt"

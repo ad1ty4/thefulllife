@@ -23,6 +23,10 @@ import time
 from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from typing import cast, get_args
 
+from opentelemetry import trace
+
+from app.core.tracing import traced
+
 from .adapters.base import ModelAdapter
 from .types import (
     DataClass,
@@ -43,6 +47,10 @@ log = logging.getLogger("humsafar.router")
 COOLDOWN_SECONDS = (
     45.0  # circuit breaker: skip a failed candidate this long (doc: 30-60 s)
 )
+
+
+def _route_span_name(router: "ModelRouter", request: ModelRequest) -> str:
+    return f"model.route {request.tier}"
 
 
 class ModelRouter:
@@ -97,6 +105,7 @@ class ModelRouter:
 
     # ---------- calls ----------
 
+    @traced(_route_span_name)
     async def stream(
         self, request: ModelRequest
     ) -> AsyncIterator[ModelEvent | ModelTurn]:
@@ -128,12 +137,14 @@ class ModelRouter:
                 raise ModelError(f"{adapter.name} ended its stream without a result")
             self._served(adapter, request, primary)
             turn.served_by = adapter.name
+            trace.get_current_span().set_attribute("humsafar.served_by", adapter.name)
             yield turn
             return
         raise ModelUnavailable(
             f"all candidates failed for tier {request.tier}"
         ) from last
 
+    @traced(_route_span_name)
     async def complete(self, request: ModelRequest) -> ModelTurn:
         """One non-streaming call with the same candidate choice and failover."""
         candidates = self._checked(request)
@@ -150,6 +161,7 @@ class ModelRouter:
                 continue
             self._served(adapter, request, primary)
             turn.served_by = adapter.name
+            trace.get_current_span().set_attribute("humsafar.served_by", adapter.name)
             return turn
         raise ModelUnavailable(
             f"all candidates failed for tier {request.tier}"
@@ -159,6 +171,18 @@ class ModelRouter:
 
     def _checked(self, request: ModelRequest) -> list[ModelAdapter]:
         candidates = self.candidates(request)
+        trace.get_current_span().set_attributes(
+            {
+                "humsafar.tier": request.tier,
+                "humsafar.data_class": request.data_class,
+                "humsafar.candidates": [a.name for a in candidates],
+                "humsafar.circuit_open": [
+                    a.name
+                    for a in candidates
+                    if self._open_until.get(a.name, 0.0) > self._clock()
+                ],
+            }
+        )
         if not candidates:
             raise ModelError(
                 f"no candidate for tier={request.tier} needs={sorted(request.needs)} "
@@ -167,6 +191,10 @@ class ModelRouter:
         return candidates
 
     def _failed(self, adapter: ModelAdapter, e: ProviderError) -> None:
+        trace.get_current_span().add_event(
+            "candidate_failed",
+            {"candidate": adapter.name, "error": str(e), "retryable": e.retryable},
+        )
         if e.retryable:
             self._open_until[adapter.name] = self._clock() + self.cooldown
             log.warning(
