@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { signInWithRedirect } from 'aws-amplify/auth';
-import { facebookEnabled } from './auth';
+import { facebookEnabled, localSignIn } from './auth';
 
 export default function Login({ error, notice }) {
   const [busy, setBusy] = useState(null);
@@ -10,7 +10,8 @@ export default function Login({ error, notice }) {
     setBusy(provider);
     setFailed('');
     try {
-      await signInWithRedirect({ provider });
+      // No provider: the user pool's own sign-in page (local test accounts).
+      await signInWithRedirect(provider === 'local' ? undefined : { provider });
     } catch (e) {
       console.error(e);
       setFailed('Couldn’t start sign-in. Please try again.');
@@ -27,19 +28,27 @@ export default function Login({ error, notice }) {
         <h1 className="display">Meet Humsafar.</h1>
         <p className="lede">A companion for the journey — here to listen, think things through, and help.</p>
 
-        <div className="providers">
-          <button className="provider" disabled={!!busy} onClick={() => login('Google')}>
-            <GoogleIcon />
-            <span>{busy === 'Google' ? 'Redirecting…' : 'Continue with Google'}</span>
-          </button>
-
-          {facebookEnabled && (
-            <button className="provider" disabled={!!busy} onClick={() => login('Facebook')}>
-              <FacebookIcon />
-              <span>{busy === 'Facebook' ? 'Redirecting…' : 'Continue with Facebook'}</span>
+        {localSignIn ? (
+          <div className="providers">
+            <button className="provider" disabled={!!busy} onClick={() => login('local')}>
+              <span>{busy === 'local' ? 'Redirecting…' : 'Sign in with a local test account'}</span>
             </button>
-          )}
-        </div>
+          </div>
+        ) : (
+          <div className="providers">
+            <button className="provider" disabled={!!busy} onClick={() => login('Google')}>
+              <GoogleIcon />
+              <span>{busy === 'Google' ? 'Redirecting…' : 'Continue with Google'}</span>
+            </button>
+
+            {facebookEnabled && (
+              <button className="provider" disabled={!!busy} onClick={() => login('Facebook')}>
+                <FacebookIcon />
+                <span>{busy === 'Facebook' ? 'Redirecting…' : 'Continue with Facebook'}</span>
+              </button>
+            )}
+          </div>
+        )}
 
         {message && <p className="error" role="alert">{message}</p>}
         {!message && notice && <p className="notice-line" role="status">{notice}</p>}

@@ -7,6 +7,7 @@ the user pool's public keys (JWKS), issuer, expiry, token_use and client_id.
 """
 
 import logging
+import ssl
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -23,7 +24,15 @@ ISSUER = f"https://cognito-idp.{config.AWS_REGION}.amazonaws.com/{config.COGNITO
 # Shared by all requests: fetches the pool's public keys once and caches them,
 # refetching only when a token names a key id it hasn't seen (key rotation).
 _jwks = jwt.PyJWKClient(
-    f"{ISSUER}/.well-known/jwks.json", cache_keys=True, lifespan=3600, timeout=5
+    config.COGNITO_JWKS_URL or f"{ISSUER}/.well-known/jwks.json",
+    cache_keys=True,
+    lifespan=3600,
+    timeout=5,
+    ssl_context=(
+        ssl.create_default_context(cafile=config.COGNITO_JWKS_CA_FILE)
+        if config.COGNITO_JWKS_CA_FILE
+        else None
+    ),
 )
 
 
