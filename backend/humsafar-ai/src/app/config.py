@@ -11,6 +11,12 @@ COGNITO_USER_POOL_ID = os.environ.get(
 )
 COGNITO_CLIENT_ID = os.environ.get("COGNITO_CLIENT_ID", "7un5h5ti2cptl68r8u7j1dtqer")
 
+# Local development only (infra/local): fetch the pool's signing keys from AWS Emulator, whose
+# tokens carry the real issuer but whose keys aren't on cognito-idp.amazonaws.com; the CA file
+# trusts its certificate for that one request. Unset in prod: keys come from the issuer.
+COGNITO_JWKS_URL = os.environ.get("COGNITO_JWKS_URL", "")
+COGNITO_JWKS_CA_FILE = os.environ.get("COGNITO_JWKS_CA_FILE", "")
+
 # Local development only: requests without a token act as this user.
 # Never set this on the Lambda.
 DEV_USER_SUB = os.environ.get("HUMSAFAR_DEV_USER_SUB", "")
@@ -64,6 +70,11 @@ ANTHROPIC_ORGANIZATION_ID = os.environ.get("ANTHROPIC_ORGANIZATION_ID", "")
 ANTHROPIC_SERVICE_ACCOUNT_ID = os.environ.get("ANTHROPIC_SERVICE_ACCOUNT_ID", "")
 ANTHROPIC_WORKSPACE_ID = os.environ.get("ANTHROPIC_WORKSPACE_ID", "")
 ANTHROPIC_AUDIENCE = "https://api.anthropic.com"
+# Role whose identity Anthropic's federation rule trusts. The Lambda's own role assumes it, then
+# asks STS for the identity token as that role. Empty: use the Lambda's role directly.
+ANTHROPIC_ROLE_ARN = os.environ.get(
+    "ANTHROPIC_ROLE_ARN", "arn:aws:iam::964992271088:role/AnthropicAccessRole"
+)
 
 # ---- Agent ----
 HISTORY_MESSAGES = 20  # prior messages sent to the model each turn

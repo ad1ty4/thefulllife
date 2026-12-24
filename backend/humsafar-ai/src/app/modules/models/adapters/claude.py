@@ -14,13 +14,32 @@ from .anthropic_messages import AnthropicMessagesAdapter, ClientFactory
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 
+def _sts_client():
+    """STS as the role Anthropic trusts: assume ANTHROPIC_ROLE_ARN, or the Lambda's role if unset."""
+    sts = boto3.client("sts", region_name=config.AWS_REGION)
+    if not config.ANTHROPIC_ROLE_ARN:
+        return sts
+    creds = sts.assume_role(
+        RoleArn=config.ANTHROPIC_ROLE_ARN,
+        RoleSessionName="humsafar-ai",
+        DurationSeconds=900,
+    )["Credentials"]
+    return boto3.client(
+        "sts",
+        region_name=config.AWS_REGION,
+        aws_access_key_id=creds["AccessKeyId"],
+        aws_secret_access_key=creds["SecretAccessKey"],
+        aws_session_token=creds["SessionToken"],
+    )
+
+
 def _aws_identity_token() -> str:
-    """A short-lived JWT from AWS STS naming this Lambda's IAM role, addressed to Anthropic.
+    """A short-lived JWT from AWS STS naming the Anthropic access role, addressed to Anthropic.
 
     Called by the SDK each time it needs a new Anthropic access token (on a worker thread, so
-    this blocking boto3 call doesn't stall the event loop).
+    these blocking boto3 calls don't stall the event loop).
     """
-    return boto3.client("sts", region_name=config.AWS_REGION).get_web_identity_token(
+    return _sts_client().get_web_identity_token(
         Audience=[config.ANTHROPIC_AUDIENCE],
         SigningAlgorithm="RS256",
         DurationSeconds=900,

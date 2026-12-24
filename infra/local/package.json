@@ -1,0 +1,11 @@
+{
+  "name": "thefulllife-infra-local",
+  "private": true,
+  "description": "Pins the CDK CLI, a Node program in every CDK language. The app itself is Python (uv).",
+  "devDependencies": {
+    "aws-cdk": "^2.1152.0"
+  },
+  "engines": {
+    "node": "^22 || ^24 || ^26"
+  }
+}
