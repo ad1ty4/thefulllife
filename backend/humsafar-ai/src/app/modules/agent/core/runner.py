@@ -8,8 +8,12 @@ everything in between. The API route chooses the top-level agent in one line.
 import logging
 from collections.abc import AsyncIterator
 
+from opentelemetry import trace
+from opentelemetry.trace import Status, StatusCode
+
 from app import config
 from app.core.auth import User
+from app.core.tracing import traced, tracer
 from app.modules.agent import events
 from app.modules.conversations.store import DEFAULT_TITLE, Store
 from app.modules.models import ModelError, ModelRequest, ModelRouter, default_router
@@ -30,6 +34,7 @@ def models() -> ModelRouter:
     return default_router()
 
 
+@traced("agent.turn")
 async def run_turn(
     agent: Agent,
     user: User,
@@ -38,6 +43,7 @@ async def run_turn(
     display_name: str | None = None,
     store: Store | None = None,
 ) -> AsyncIterator[dict]:
+    span = trace.get_current_span()
     store = store or Store()
     history: list[dict] = []
     if conversation_id is None:
@@ -59,6 +65,15 @@ async def run_turn(
     # Title after the first successful reply (retried on later turns if that one failed).
     needs_title = not any(m["role"] == "assistant" for m in history)
 
+    span.set_attributes(
+        {
+            "humsafar.agent": type(agent).__name__,
+            "humsafar.conversation_id": thread_id,
+            "humsafar.new_conversation": conversation_id is None,
+            "humsafar.retry": retry,
+            "humsafar.history_messages": len(history),
+        }
+    )
     ctx = RunContext(
         user=user,
         thread_id=thread_id,
@@ -68,6 +83,7 @@ async def run_turn(
         history=history,
         display_name=display_name,
     )
+    span.set_attribute("humsafar.run_id", ctx.run_id)
     yield events.run_started(ctx.thread_id, ctx.run_id)
     if not retry:
         await store.add_message(user.sub, ctx.thread_id, "user", message)
@@ -79,7 +95,9 @@ async def run_turn(
         else:
             yield item
 
+    span.set_attribute("humsafar.outcome", result.outcome)
     if result.outcome == "error":
+        span.set_status(Status(StatusCode.ERROR, "no model could serve the turn"))
         # Nothing follows RUN_ERROR, and the UI discards the partial reply, so it isn't saved either.
         yield events.run_error("unavailable")
         return
@@ -115,7 +133,8 @@ async def make_title(ctx: RunContext, first_message: str, reply: str) -> str:
         ],
     )
     try:
-        turn = await ctx.models.complete(request)
+        with tracer.start_as_current_span("agent.title"):
+            turn = await ctx.models.complete(request)
     except ModelError:
         log.exception("title generation failed")
         return fallback

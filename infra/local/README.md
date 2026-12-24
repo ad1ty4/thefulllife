@@ -12,6 +12,7 @@ http://localhost:8088 → edge ─┬─ /api/* → humsafar-api container   (pr
 https://localhost:8443 → edge → Cognito: sign-in page, tokens, API   (emulator)
 humsafar-api → DynamoDB table `conversations`                         (emulator)
 humsafar-api → the user pool's signing keys                           (emulator)
+humsafar-api → Jaeger: traces, UI on http://localhost:16686
 ```
 
 ## What matches prod, and what doesn't
@@ -24,6 +25,7 @@ humsafar-api → the user pool's signing keys                           (emulato
 | CloudFront `/api/*` → Lambda Function URL | The edge (nginx) sends `/api/*` to the backend: nothing cached, all headers passed, 30 s read timeout, not buffered | The emulator's CloudFront only forwards to origins the emulator serves itself |
 | Cognito: Google (and Facebook) through the hosted UI, code flow with PKCE | User pool and app client deployed by CDK; email and password on the pool's own sign-in page, code flow with PKCE. Same token claims and issuer format; the backend verifies them the same way | The emulator can't federate to Google or Facebook |
 | Cognito domain (`*.auth.<region>.amazoncognito.com`) | `https://localhost:8443`, the edge in front of the emulator's Cognito, with a certificate from mkcert | Amplify reaches Cognito over HTTPS only, and the emulator's own certificate is new every start |
+| Traces: spans to AWS X-Ray (CloudWatch Transaction Search) | The same spans, sent to Jaeger | X-Ray is an AWS service the emulator doesn't run |
 | Backend: Lambda, container image with Lambda Web Adapter | The **same image** (`backend/humsafar-ai/Dockerfile`), run as a container; the Web Adapter stays idle outside Lambda and uvicorn serves directly | The emulator can't run container-image Lambdas, and its zip Lambdas can't load FastAPI's native wheels (`pydantic-core`) |
 
 Checked against AWS Emulator v1.0.1367. If a later release runs image Lambdas and forwards
@@ -60,13 +62,15 @@ scripts/down.sh                               # stop everything
 4. Creates the test account if the pool has none (a fresh emulator never does).
 5. Builds the frontend against the local user pool, API and redirect URL, then uploads it as the
    prod workflow does.
-6. Builds and starts the backend container, pointed at the local pool's signing keys.
+6. Starts Jaeger, if it isn't running, then builds and starts the backend container, pointed at
+   the local pool's signing keys and sending its spans to Jaeger.
 7. Starts the edge on `localhost:8088` (app) and `localhost:8443` (Cognito, HTTPS).
 
 | Variable | Default | |
 |---|---|---|
 | `LOCAL_PORT` | `8088` | Port the app is served on |
 | `COGNITO_PORT` | `8443` | Port Cognito is served on, over HTTPS |
+| `JAEGER_PORT` | `16686` | Port of the Jaeger UI |
 | `ANTHROPIC_API_KEY` | — | Model calls with this key. Without it, the backend uses your `ant auth login` profile (below) |
 | `ANTHROPIC_PROFILE` | the active one | Which `ant` profile the backend uses |
 | `HUMSAFAR_DEV_USER_SUB` | — | The backend treats requests without a token as this user (for curl and scripts) |
@@ -118,6 +122,17 @@ uses the same zero-argument client, which finds your `ant auth login` sign-in:
   `ant auth login` again. Refresh tokens expire eventually.
 - With `ANTHROPIC_API_KEY` set (and not empty), the key is used instead and nothing is
   mounted.
+
+### Traces
+
+Open http://localhost:16686, pick the service `humsafar-ai` and find the request. A chat shows
+the request, the turn, each DynamoDB call, the model routing and each model call (with tokens
+and time to first output), tool calls and the title call, as in X-Ray in prod. Each log line in
+`docker logs humsafar-api` ends with `trace=1-…`; that ID minus `1-` and the dash is the Jaeger
+trace ID.
+
+Spans carry IDs, counts and timings, never message text. Jaeger keeps traces in memory: they
+last until `scripts/down.sh`, and survive running `up.sh` again.
 
 ### Looking inside the emulator
 
@@ -183,7 +198,7 @@ sourcing it.
 | `pyproject.toml`, `uv.lock` | Python dependencies (uv) |
 | `package.json` | Pins the CDK CLI (Node) |
 | `emulator/Dockerfile` | AWS Emulator image (latest release; it runs natively only on Linux) |
-| `scripts/up.sh`, `scripts/down.sh` | Start/deploy and stop |
+| `scripts/up.sh`, `scripts/down.sh` | Start/deploy (emulator, Jaeger, backend, edge) and stop |
 | `scripts/env.sh` | Point the AWS CLI, SDKs and CDK at the emulator |
 | `scripts/stackport.sh` | Browse the emulator's resources in StackPort (read-only by default) |
 | `.build/` | Generated: stack outputs, built frontend, edge config, `tls/` certificate, `test-user.txt` (ignored by git) |

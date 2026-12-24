@@ -10,6 +10,7 @@ import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
+from app.core.tracing import tracer
 from app.modules.agent import events
 from app.modules.models import (
     ModelError,
@@ -191,17 +192,28 @@ class ModelAgent:
                     else:
                         if tool.wraps_call:
                             yield events.tool_call_start(call.id, call.name)
-                        async for item in tool.run(call, ctx):
-                            if isinstance(item, ToolOutcome):
-                                result = item
-                            else:
-                                yield item
+                        with tracer.start_as_current_span(
+                            f"tool {call.name}",
+                            attributes={"gen_ai.tool.name": call.name},
+                        ) as span:
+                            async for item in tool.run(call, ctx):
+                                if isinstance(item, ToolOutcome):
+                                    result = item
+                                else:
+                                    yield item
+                            if result is None:
+                                result = ToolOutcome(
+                                    {"error": f"{call.name} returned no result"},
+                                    ok=False,
+                                )
+                            span.set_attributes(
+                                {
+                                    "humsafar.tool_ok": result.ok,
+                                    "humsafar.handoff": result.handoff is not None,
+                                }
+                            )
                         if tool.wraps_call:
                             yield events.tool_call_end(call.id)
-                        if result is None:
-                            result = ToolOutcome(
-                                {"error": f"{call.name} returned no result"}, ok=False
-                            )
                     if result.handoff is not None:
                         # Control passed to a subagent, which has already replied to the person.
                         handed = result.handoff
