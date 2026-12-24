@@ -19,10 +19,12 @@ def _sts_client():
     sts = boto3.client("sts", region_name=config.AWS_REGION)
     if not config.ANTHROPIC_ROLE_ARN:
         return sts
+    # The identity token (900s below) must expire before this session does, so the session
+    # runs longer. One hour is the most AWS allows when one role assumes another.
     creds = sts.assume_role(
         RoleArn=config.ANTHROPIC_ROLE_ARN,
         RoleSessionName="humsafar-ai",
-        DurationSeconds=900,
+        DurationSeconds=3600,
     )["Credentials"]
     return boto3.client(
         "sts",
